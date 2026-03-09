@@ -1,0 +1,1224 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no" />
+  <title>3D Sandbox Builder — Edisi Leon</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Three.js r128 -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+  <!-- MediaPipe Tangan -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Share+Tech+Mono&display=swap');
+
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    /* ── Anti-zoom browser: cegah bounce/overscroll, biarkan interaksi dalam app bebas ── */
+    html, body {
+      overscroll-behavior: none; /* blokir bounce scroll tepi browser */
+    }
+
+    :root {
+      --bg:        #0f172a;
+      --surface:   #1e293b;
+      --border:    #334155;
+      --accent:    #38bdf8;
+      --accent2:   #818cf8;
+      --accent3:   #fb923c;
+      --text:      #e2e8f0;
+      --muted:     #64748b;
+      --danger:    #f87171;
+      --success:   #4ade80;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Share Tech Mono', monospace;
+      overflow: hidden;
+      user-select: none;
+    }
+
+    /* ──────────────── LAYAR MUAT ──────────────── */
+    #loader {
+      position: fixed; inset: 0; z-index: 9999;
+      background: var(--bg);
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      gap: 2rem;
+    }
+    #loader-logo {
+      font-family: 'Orbitron', sans-serif;
+      font-size: clamp(1.4rem, 4vw, 2.6rem);
+      font-weight: 900;
+      letter-spacing: 0.15em;
+      color: var(--accent);
+      text-shadow: 0 0 30px rgba(56,189,248,.6), 0 0 80px rgba(56,189,248,.2);
+      animation: pulse-glow 2s ease-in-out infinite;
+    }
+    #loader-sub {
+      font-size: .75rem;
+      color: var(--muted);
+      letter-spacing: .25em;
+      text-transform: uppercase;
+    }
+    .loader-bar-wrap {
+      width: min(380px, 80vw);
+      height: 4px;
+      background: var(--border);
+      border-radius: 2px;
+      overflow: hidden;
+    }
+    .loader-bar {
+      height: 100%;
+      width: 0;
+      background: linear-gradient(90deg, var(--accent), var(--accent2));
+      border-radius: 2px;
+      animation: load-fill 2.8s ease-in-out forwards;
+    }
+
+    @keyframes load-fill { 0%{width:0} 100%{width:100%} }
+    @keyframes pulse-glow {
+      0%,100%{text-shadow:0 0 30px rgba(56,189,248,.6),0 0 80px rgba(56,189,248,.2)}
+      50%{text-shadow:0 0 50px rgba(56,189,248,.9),0 0 120px rgba(56,189,248,.4)}
+    }
+    @keyframes fadeOut { to { opacity:0; pointer-events:none; } }
+    @keyframes slideInRight { from{transform:translateX(120%);opacity:0} to{transform:translateX(0);opacity:1} }
+    @keyframes toastIn  { from{opacity:0;transform:translateY(20px)} to{opacity:1;transform:translateY(0)} }
+    @keyframes toastOut { from{opacity:1;transform:translateY(0)} to{opacity:0;transform:translateY(-20px)} }
+
+    /* ──────────────── KANVAS UTAMA ──────────────── */
+    #three-canvas {
+      position: fixed; inset: 0;
+      display: block;
+    }
+
+    /* ──────────────── HUD ATAS ──────────────── */
+    #hud-top {
+      position: fixed; top: 0; left: 0; right: 0; z-index: 100;
+      padding: 12px 20px;
+      display: flex; align-items: center; gap: 16px;
+      background: linear-gradient(to bottom, rgba(15,23,42,.95) 0%, transparent 100%);
+      pointer-events: none;
+    }
+    .hud-title {
+      font-family: 'Orbitron', sans-serif;
+      font-size: .9rem;
+      font-weight: 700;
+      color: var(--accent);
+      letter-spacing: .12em;
+      text-shadow: 0 0 12px rgba(56,189,248,.5);
+    }
+    .hud-sep { color: var(--border); }
+    /* Badge label tangan di HUD */
+    .hand-badge {
+      font-size: .6rem;
+      letter-spacing: .1em;
+      padding: 2px 7px;
+      border: 1px solid;
+      border-radius: 999px;
+      margin-left: 4px;
+      transition: opacity .2s;
+    }
+    #hand-status {
+      display: flex; align-items: center; gap: 6px;
+      font-size: .7rem; color: var(--muted);
+      letter-spacing: .08em;
+    }
+    .status-dot {
+      width: 8px; height: 8px; border-radius: 50%;
+      background: var(--danger);
+      box-shadow: 0 0 6px var(--danger);
+      transition: background .3s, box-shadow .3s;
+    }
+    .status-dot.active {
+      background: var(--success);
+      box-shadow: 0 0 10px var(--success);
+      animation: dot-pulse 1.5s ease-in-out infinite;
+    }
+    @keyframes dot-pulse {
+      0%,100%{box-shadow:0 0 6px var(--success)} 50%{box-shadow:0 0 14px var(--success)}
+    }
+    #obj-count {
+      margin-left: auto;
+      font-size: .68rem; color: var(--muted);
+    }
+
+    /* ──────────────── MENU SAMPING ──────────────── */
+    #side-menu {
+      position: fixed; top: 50%; left: 0;
+      transform: translateY(-50%);
+      z-index: 100;
+      display: flex; flex-direction: column; gap: 8px;
+      padding: 12px;
+      background: rgba(15,23,42,.85);
+      border: 1px solid var(--border);
+      border-left: none;
+      border-radius: 0 12px 12px 0;
+      backdrop-filter: blur(12px);
+    }
+    .menu-label {
+      font-size: .58rem; color: var(--muted);
+      letter-spacing: .12em; text-transform: uppercase;
+      text-align: center; margin-bottom: 2px;
+    }
+    .spawn-btn {
+      width: 52px; height: 52px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface);
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      gap: 3px;
+      cursor: pointer;
+      transition: border-color .2s, transform .15s, box-shadow .2s;
+      font-size: .55rem; color: var(--muted);
+      letter-spacing: .06em;
+    }
+    .spawn-btn:hover {
+      border-color: var(--accent);
+      box-shadow: 0 0 12px rgba(56,189,248,.3);
+      transform: translateX(3px);
+      color: var(--text);
+    }
+    .spawn-btn svg { width:22px; height:22px; }
+    .divider {
+      height: 1px; background: var(--border); margin: 2px 0;
+    }
+    #clear-btn {
+      width: 52px; height: 36px;
+      border: 1px solid rgba(248,113,113,.4);
+      border-radius: 8px;
+      background: rgba(248,113,113,.08);
+      cursor: pointer;
+      font-size: .58rem; color: var(--danger);
+      letter-spacing: .06em;
+      transition: all .2s;
+    }
+    #clear-btn:hover {
+      background: rgba(248,113,113,.2);
+      box-shadow: 0 0 10px rgba(248,113,113,.3);
+    }
+
+    /* ──────────────── UMPAN VIDEO ──────────────── */
+    #video-container {
+      position: fixed; bottom: 20px; right: 20px;
+      z-index: 100;
+      width: 220px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: 0 8px 32px rgba(0,0,0,.6);
+    }
+    #video-container video,
+    #video-container canvas {
+      width: 100%; display: block;
+    }
+    #guide-canvas {
+      position: absolute; top: 0; left: 0;
+      width: 100%; height: 100%;
+    }
+    #input-video { transform: scaleX(-1); }
+    .video-label {
+      position: absolute; top: 6px; left: 8px;
+      font-size: .55rem; color: var(--accent);
+      letter-spacing: .1em; text-transform: uppercase;
+      background: rgba(15,23,42,.7);
+      padding: 2px 6px; border-radius: 4px;
+    }
+
+    /* ──────────────── NOTIFIKASI TOAST ──────────────── */
+    #toast {
+      position: fixed; bottom: 80px; right: 20px;
+      z-index: 200;
+      padding: 10px 16px;
+      background: rgba(30,41,59,.95);
+      border: 1px solid var(--success);
+      border-radius: 8px;
+      font-size: .7rem; color: var(--success);
+      letter-spacing: .08em;
+      box-shadow: 0 0 20px rgba(74,222,128,.2);
+      display: none;
+    }
+    .toast-show { animation: toastIn .3s ease forwards; }
+    .toast-hide { animation: toastOut .4s ease forwards; }
+
+    /* ──────────────── BAR INFO BAWAH ──────────────── */
+    #info-bar {
+      position: fixed; bottom: 0; left: 0; right: 0;
+      z-index: 100;
+      padding: 8px 20px;
+      display: flex; align-items: center; gap: 20px;
+      background: linear-gradient(to top, rgba(15,23,42,.95) 0%, transparent 100%);
+      font-size: .62rem; color: var(--muted);
+      pointer-events: none;
+    }
+    .info-chip {
+      display: flex; align-items: center; gap: 5px;
+    }
+    .info-chip span:first-child {
+      color: var(--accent2); font-weight: bold;
+    }
+
+    /* ──────────────── INDIKATOR JEPIT ──────────────── */
+    #pinch-indicator {
+      position: fixed; top: 50%; left: 50%;
+      transform: translate(-50%,-50%);
+      z-index: 150;
+      font-family: 'Orbitron', sans-serif;
+      font-size: 1rem; color: var(--accent3);
+      letter-spacing: .15em;
+      text-shadow: 0 0 20px var(--accent3);
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity .2s;
+    }
+    #pinch-indicator.visible { opacity: 1; }
+
+    /* Indikator per tangan – ditampilkan di kiri/kanan layar */
+    .pinch-hand {
+      position: fixed; top: 44%;
+      transform: translateY(-50%);
+      z-index: 150;
+      font-family: 'Orbitron', sans-serif;
+      font-size: .85rem;
+      letter-spacing: .18em;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity .25s, color .2s;
+      text-transform: uppercase;
+      background: rgba(15,23,42,.55);
+      padding: 6px 14px;
+      border-radius: 8px;
+      backdrop-filter: blur(6px);
+    }
+  </style>
+</head>
+<body>
+
+<!-- ══════════════════════ LAYAR MUAT ══════════════════════ -->
+<div id="loader">
+  <div id="loader-logo">⬡ SANDBOX LEON</div>
+  <div id="loader-sub">HALO LEON, MEMPERSIAPKAN SANDBOX...</div>
+  <div class="loader-bar-wrap">
+    <div class="loader-bar"></div>
+  </div>
+</div>
+
+<!-- ══════════════════════ KANVAS THREE.JS ══════════════════════ -->
+<canvas id="three-canvas"></canvas>
+
+<!-- ══════════════════════ HUD ATAS ══════════════════════ -->
+<div id="hud-top">
+  <span class="hud-title">⬡ SANDBOX 3D</span>
+  <span class="hud-sep">|</span>
+  <div id="hand-status">
+    <div class="status-dot" id="status-dot"></div>
+    <span id="status-text">Mencari Tangan</span>
+    <!-- Label per tangan -->
+    <span id="hand-label-0" class="hand-badge" style="display:none; border-color:#38bdf8; color:#38bdf8">✦ T1</span>
+    <span id="hand-label-1" class="hand-badge" style="display:none; border-color:#818cf8; color:#818cf8">✦ T2</span>
+  </div>
+  <span id="obj-count">Objek: 0</span>
+</div>
+
+<!-- ══════════════════════ MENU SAMPING ══════════════════════ -->
+<div id="side-menu">
+  <div class="menu-label">Tambah</div>
+
+  <!-- Kotak -->
+  <button class="spawn-btn" onclick="spawnObject('box')" title="Tambah Kotak">
+    <svg viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="1.8">
+      <rect x="3" y="7" width="14" height="14" rx="1"/>
+      <path d="M7 7V3h14v14h-4" stroke-dasharray="3 2"/>
+    </svg>
+    KOTAK
+  </button>
+
+  <!-- Silinder -->
+  <button class="spawn-btn" onclick="spawnObject('cylinder')" title="Tambah Silinder">
+    <svg viewBox="0 0 24 24" fill="none" stroke="#818cf8" stroke-width="1.8">
+      <ellipse cx="12" cy="6" rx="7" ry="3"/>
+      <path d="M5 6v12c0 1.66 3.13 3 7 3s7-1.34 7-3V6"/>
+    </svg>
+    SILIN
+  </button>
+
+  <!-- Balok -->
+  <button class="spawn-btn" onclick="spawnObject('beam')" title="Tambah Balok Panjang">
+    <svg viewBox="0 0 24 24" fill="none" stroke="#fb923c" stroke-width="1.8">
+      <rect x="2" y="9" width="20" height="6" rx="1"/>
+    </svg>
+    BALOK
+  </button>
+
+  <div class="divider"></div>
+  <button id="clear-btn" onclick="clearAll()">HAPUS</button>
+</div>
+
+<!-- ══════════════════════ UMPAN VIDEO ══════════════════════ -->
+<div id="video-container">
+  <video id="input-video" autoplay playsinline muted></video>
+  <canvas id="guide-canvas"></canvas>
+  <div class="video-label">● CAM</div>
+</div>
+
+<!-- ══════════════════════ NOTIFIKASI TOAST ══════════════════════ -->
+<div id="toast">✓ Kemajuan Tersimpan</div>
+
+<!-- ══════════════════════ INDIKATOR JEPIT ══════════════════════ -->
+<div id="pinch-indicator">⊕ MEMEGANG</div>
+
+<!-- Indikator per tangan: kiri (tangan 0) dan kanan (tangan 1) -->
+<div id="pinch-hand-0" class="pinch-hand" style="left:18%">✦ KIRI</div>
+<div id="pinch-hand-1" class="pinch-hand" style="left:62%">✦ KANAN</div>
+
+<!-- ══════════════════════ BAR INFO BAWAH ══════════════════════ -->
+<div id="info-bar">
+  <div class="info-chip"><span>JEPIT</span><span>telunjuk + ibu jari untuk mengambil</span></div>
+  <div class="info-chip"><span>TAHAN</span><span>pindahkan objek di ruang 3D</span></div>
+  <div class="info-chip"><span>LEPAS</span><span>jatuhkan dengan fisika</span></div>
+  <div class="info-chip"><span>MENU</span><span>tambah objek baru</span></div>
+</div>
+
+<!-- ══════════════════════ SKRIP UTAMA ══════════════════════ -->
+<script>
+'use strict';
+
+/* ─────────────────────────────────────────────────
+   ANTI-ZOOM BROWSER – hanya blokir zoom level browser,
+   TIDAK mengganggu scroll/zoom objek di dalam scene
+───────────────────────────────────────────────── */
+
+/* 1. Blokir Ctrl+Scroll → zoom browser (scroll biasa tetap jalan untuk orbit kamera) */
+window.addEventListener('wheel', (e) => {
+  if (e.ctrlKey || e.metaKey) e.preventDefault();
+}, { passive: false });
+
+/* 2. Blokir Ctrl+Plus / Ctrl+Minus / Ctrl+0 → zoom keyboard browser */
+window.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && ['+', '-', '=', '0'].includes(e.key)) {
+    e.preventDefault();
+  }
+});
+/* Catatan: pinch-zoom mobile sudah diblokir via meta viewport user-scalable=no */
+
+/* ─────────────────────────────────────────────────
+   KONSTANTA
+───────────────────────────────────────────────── */
+const GRAVITY_STRENGTH   = 0.08;   // Kekuatan gravitasi
+const FLOOR_Y            = 0;      // Posisi Y lantai
+const PINCH_THRESHOLD    = 3.0;    // Ambang batas jarak jepit (unit dunia)
+const LERP_GRAB          = 0.22;   // Kelancaran perpindahan saat dipegang
+const LERP_STACK         = 0.18;   // Kelancaran mengikuti tumpukan
+const STORAGE_KEY        = 'leon_sandbox_data'; // Kunci penyimpanan lokal
+const HAND_SCALE         = 8;      // Skala koordinat tangan ke dunia 3D
+const CAM_DEPTH          = 10;     // Kedalaman pemetaan tangan ke scene
+
+/* ─────────────────────────────────────────────────
+   PENGATURAN SCENE 3D
+───────────────────────────────────────────────── */
+const canvas   = document.getElementById('three-canvas');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type    = THREE.PCFSoftShadowMap; // Bayangan lembut (PCFSoft)
+renderer.setClearColor(0x0f172a);
+
+const scene  = new THREE.Scene();
+scene.fog    = new THREE.FogExp2(0x0f172a, 0.025); // Efek kabut eksponensial
+
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 200);
+camera.position.set(0, 14, 22);
+camera.lookAt(0, 0, 0);
+
+/* ──── Pencahayaan ──── */
+const ambientLight = new THREE.AmbientLight(0xffffff, 0.55); // Cahaya ambien lembut
+scene.add(ambientLight);
+
+const dirLight = new THREE.DirectionalLight(0xffffff, 1.1); // Cahaya terarah utama
+dirLight.position.set(12, 24, 10);
+dirLight.castShadow = true;
+dirLight.shadow.mapSize.width  = 2048;
+dirLight.shadow.mapSize.height = 2048;
+dirLight.shadow.camera.near   = 1;
+dirLight.shadow.camera.far    = 100;
+dirLight.shadow.camera.left   = -30;
+dirLight.shadow.camera.right  =  30;
+dirLight.shadow.camera.top    =  30;
+dirLight.shadow.camera.bottom = -30;
+dirLight.shadow.bias          = -0.001;
+scene.add(dirLight);
+
+const rimLight = new THREE.DirectionalLight(0x818cf8, 0.4); // Cahaya tepi berwarna ungu
+rimLight.position.set(-10, 8, -8);
+scene.add(rimLight);
+
+/* ──── Lantai ──── */
+const floorGeo = new THREE.PlaneGeometry(80, 80);
+const floorMat = new THREE.MeshStandardMaterial({
+  color: 0x1e293b,
+  roughness: 0.88,
+  metalness: 0.12,
+});
+const floor = new THREE.Mesh(floorGeo, floorMat);
+floor.rotation.x = -Math.PI / 2;
+floor.receiveShadow = true;
+scene.add(floor);
+
+/* Grid pembantu di atas lantai */
+const grid = new THREE.GridHelper(80, 40, 0x334155, 0x1e293b);
+grid.position.y = 0.01;
+scene.add(grid);
+
+/* ──── Raycaster untuk deteksi tabrakan ke bawah ──── */
+const downRaycaster = new THREE.Raycaster();
+downRaycaster.far = 20;
+
+/* Perbarui ukuran saat jendela diubah */
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+/* ─────────────────────────────────────────────────
+   OBJEK FISIKA
+───────────────────────────────────────────────── */
+let physicsObjects  = [];         // Array semua objek fisika
+let grabbedObjects  = [null, null]; // Objek yang dipegang per tangan [tangan0, tangan1]
+
+/* Palet warna per jenis objek */
+const OBJ_COLORS = {
+  box:      0x38bdf8, // Biru untuk kotak
+  cylinder: 0x818cf8, // Ungu untuk silinder
+  beam:     0xfb923c, // Oranye untuk balok
+};
+
+/* ── Tambah objek baru ke dalam scene ── */
+function spawnObject(type, x = 0, y = 8, z = 0) {
+  let geo, halfH, halfW, halfD;
+  switch (type) {
+    case 'cylinder': // Silinder
+      geo   = new THREE.CylinderGeometry(0.7, 0.7, 2.0, 20);
+      halfH = 1.0;
+      halfW = 0.7;  // radius X
+      halfD = 0.7;  // radius Z (sama karena silinder)
+      break;
+    case 'beam': // Balok panjang (4.0 x 0.6 x 0.8)
+      geo   = new THREE.BoxGeometry(4.0, 0.6, 0.8);
+      halfH = 0.3;  // separuh tinggi  (0.6 / 2)
+      halfW = 2.0;  // separuh panjang (4.0 / 2)
+      halfD = 0.4;  // separuh kedalaman (0.8 / 2) ← FIX: pakai nilai benar, bukan halfW
+      break;
+    default: // Kotak (default) 1.6 x 1.6 x 1.6
+      geo   = new THREE.BoxGeometry(1.6, 1.6, 1.6);
+      halfH = 0.8;
+      halfW = 0.8;
+      halfD = 0.8;
+  }
+
+  const mat = new THREE.MeshStandardMaterial({
+    color:     OBJ_COLORS[type] || 0x38bdf8,
+    roughness: 0.45,
+    metalness: 0.35,
+    emissive:  OBJ_COLORS[type] || 0x38bdf8,
+    emissiveIntensity: 0.04,
+  });
+
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.castShadow    = true;
+  mesh.receiveShadow = true;
+  mesh.position.set(x, y, z);
+  mesh.userData.objType = type;
+  scene.add(mesh);
+
+  /* ── FIX: 5 titik dasar pakai halfW (X) DAN halfD (Z) secara terpisah ──
+     Sebelumnya semua corner pakai halfW sehingga balok punya corner
+     di Z=±2.0, padahal kedalaman balok hanya 0.8 (halfD=0.4). */
+  const ox = halfW * 0.9; // offset X
+  const oz = halfD * 0.9; // offset Z — BERBEDA untuk balok!
+  const basePoints = [
+    new THREE.Vector3(   0, 0,    0), // Titik tengah
+    new THREE.Vector3(  ox, 0,   oz), // Sudut kanan depan
+    new THREE.Vector3( -ox, 0,   oz), // Sudut kiri depan
+    new THREE.Vector3(  ox, 0,  -oz), // Sudut kanan belakang
+    new THREE.Vector3( -ox, 0,  -oz), // Sudut kiri belakang
+  ];
+
+  const obj = {
+    mesh,
+    vel:         new THREE.Vector3(0, 0, 0),
+    grabbed:     false,
+    grabbedBy:   -1,
+    halfH,
+    halfW,
+    halfD,
+    basePoints,
+    type,
+    onGround:    false,
+    stackTarget: null,
+  };
+  physicsObjects.push(obj);
+  updateObjCount();
+  return obj;
+}
+
+/* Batas kecepatan jatuh maksimum — cegah tunneling melewati lantai */
+const MAX_FALL_SPEED = 4.0;
+
+/* ── Pembaruan fisika setiap frame ── */
+function updatePhysics() {
+  const collidableMeshes = physicsObjects.map(o => o.mesh);
+
+  for (const obj of physicsObjects) {
+    if (obj.grabbed) {
+      obj.vel.set(0, 0, 0);
+      continue;
+    }
+
+    /* Terapkan gravitasi, clamp kecepatan jatuh agar tidak tunnel */
+    obj.vel.y -= GRAVITY_STRENGTH;
+    if (obj.vel.y < -MAX_FALL_SPEED) obj.vel.y = -MAX_FALL_SPEED;
+
+    /* ── FIX UTAMA: tembak ray dari posisi SEKARANG, bukan dari posisi prediksi (ny).
+       Posisi prediksi bisa sudah di bawah lantai saat kecepatan tinggi,
+       menyebabkan ray origin berada di bawah lantai → tidak bisa deteksi lantai. */
+    let highestGroundY = null; // Y tertinggi yang terdeteksi (permukaan teratas)
+
+    for (const bp of obj.basePoints) {
+      /* Origin ray: posisi CURRENT + offset corner + sedikit di atas pusat vertikal */
+      const origin = new THREE.Vector3(
+        obj.mesh.position.x + bp.x,
+        obj.mesh.position.y + obj.halfH + 0.05, // mulai dari atas objek saat ini
+        obj.mesh.position.z + bp.z,
+      );
+
+      downRaycaster.set(origin, new THREE.Vector3(0, -1, 0));
+
+      /* Jarak scan: tinggi objek + sedikit margin + kecepatan jatuh saat ini
+         agar tidak ketinggalan deteksi saat kecepatan tinggi */
+      downRaycaster.far = obj.halfH * 2 + Math.abs(obj.vel.y) + 0.5;
+
+      const targets = [floor, ...collidableMeshes.filter(m => m !== obj.mesh)];
+      const hits    = downRaycaster.intersectObjects(targets);
+
+      if (hits.length > 0) {
+        /* groundY = Y permukaan yang terdeteksi + setengah tinggi objek */
+        const candidateGroundY = hits[0].point.y + obj.halfH;
+        /* Ambil permukaan TERTINGGI (paling dekat objek dari bawah) */
+        if (highestGroundY === null || candidateGroundY > highestGroundY) {
+          highestGroundY = candidateGroundY;
+          /* Simpan referensi mesh untuk stacking */
+          obj._lastHitMesh = hits[0].object;
+        }
+      }
+    }
+
+    /* Terapkan posisi baru */
+    const ny = obj.mesh.position.y + obj.vel.y;
+
+    if (highestGroundY !== null && ny <= highestGroundY) {
+      /* Objek mendarat — jepit tepat di permukaan, jangan boleh lebih rendah */
+      obj.mesh.position.y = highestGroundY;
+      obj.vel.y           = 0;
+      obj.vel.x          *= 0.55;
+      obj.vel.z          *= 0.55;
+      obj.onGround        = true;
+
+      obj.stackTarget = (obj._lastHitMesh && obj._lastHitMesh !== floor)
+        ? obj._lastHitMesh
+        : null;
+    } else {
+      obj.mesh.position.y = ny;
+      obj.onGround        = false;
+      obj.stackTarget     = null;
+    }
+
+    obj.mesh.position.x += obj.vel.x;
+    obj.mesh.position.z += obj.vel.z;
+
+    /* ── Ikuti stackTarget hanya saat ia BERGERAK (delta follow) ──
+       Bug sebelumnya: lerp ke posisi CENTER stackTarget setiap frame
+       → objek di atas terseret ke pusat objek bawah (efek teleport).
+       Fix: hitung selisih (delta) perpindahan stackTarget frame ini,
+       lalu tambahkan delta tersebut ke posisi objek di atas. */
+    if (obj.stackTarget) {
+      const st = physicsObjects.find(o => o.mesh === obj.stackTarget);
+      if (st && st._prevPos) {
+        const dx = st.mesh.position.x - st._prevPos.x;
+        const dz = st.mesh.position.z - st._prevPos.z;
+        /* Hanya terapkan delta jika stackTarget benar-benar bergerak */
+        if (Math.abs(dx) > 0.0001 || Math.abs(dz) > 0.0001) {
+          obj.mesh.position.x += dx;
+          obj.mesh.position.z += dz;
+        }
+      }
+    }
+  }
+
+  /* Simpan posisi frame ini sebagai _prevPos untuk dipakai frame berikutnya */
+  for (const obj of physicsObjects) {
+    obj._prevPos = {
+      x: obj.mesh.position.x,
+      z: obj.mesh.position.z,
+    };
+  }
+}
+
+/* ─────────────────────────────────────────────────
+   VISUAL TANGAN 3D (21 sendi + garis koneksi)
+───────────────────────────────────────────────── */
+const HAND_CONNECTIONS = [
+  [0,1],[1,2],[2,3],[3,4],           // Ibu jari
+  [0,5],[5,6],[6,7],[7,8],           // Jari telunjuk
+  [5,9],[9,10],[10,11],[11,12],      // Jari tengah
+  [9,13],[13,14],[14,15],[15,16],    // Jari manis
+  [13,17],[17,18],[18,19],[19,20],   // Jari kelingking
+  [0,17],                            // Dasar telapak tangan
+];
+
+class HandVisual {
+  constructor(color) {
+    this.joints = [];
+    this.group  = new THREE.Group();
+    scene.add(this.group);
+
+    const sphereGeo = new THREE.SphereGeometry(0.12, 8, 8);
+
+    /* Buat bola kecil untuk masing-masing 21 sendi tangan */
+    for (let i = 0; i < 21; i++) {
+      const mat  = new THREE.MeshStandardMaterial({
+        color,
+        emissive: color,
+        emissiveIntensity: i === 4 || i === 8 ? 0.8 : 0.2,
+        roughness: 0.3,
+        metalness: 0.5,
+      });
+      const mesh = new THREE.Mesh(sphereGeo, mat);
+      this.joints.push(mesh);
+      this.group.add(mesh);
+    }
+
+    /* Bola indikator lebih besar di ujung jari (4=ibu jari, 8=telunjuk) */
+    [4, 8].forEach(idx => {
+      const tipGeo = new THREE.SphereGeometry(0.22, 12, 12);
+      const tipMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        emissive: color,
+        emissiveIntensity: 1.0,
+        transparent: true,
+        opacity: 0.7,
+      });
+      const tipMesh = new THREE.Mesh(tipGeo, tipMat);
+      this.joints[idx].add(tipMesh);
+    });
+
+    /* Garis penghubung antar sendi menggunakan LineSegments */
+    const positions = new Float32Array(HAND_CONNECTIONS.length * 2 * 3);
+    const lineGeo   = new THREE.BufferGeometry();
+    lineGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const lineMat   = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.55 });
+    this.lineSegs   = new THREE.LineSegments(lineGeo, lineMat);
+    this.group.add(this.lineSegs);
+
+    this.group.visible = false; // Sembunyikan saat tangan tidak terdeteksi
+  }
+
+  /* Perbarui posisi sendi berdasarkan data landmark MediaPipe */
+  update(landmarks) {
+    if (!landmarks) { this.group.visible = false; return; }
+    this.group.visible = true;
+
+    landmarks.forEach((lm, i) => {
+      /* Konversi koordinat ternormalisasi [0–1] ke koordinat dunia 3D */
+      const wx =  (0.5 - lm.x) * HAND_SCALE;
+      const wy = -(lm.y - 0.5) * HAND_SCALE + 4;
+      const wz = -lm.z * CAM_DEPTH - 2;
+      this.joints[i].position.set(wx, wy, wz);
+    });
+
+    /* Perbarui buffer posisi untuk garis penghubung */
+    const posArr = this.lineSegs.geometry.attributes.position.array;
+    HAND_CONNECTIONS.forEach(([a, b], idx) => {
+      const pa = this.joints[a].position;
+      const pb = this.joints[b].position;
+      posArr[idx * 6 + 0] = pa.x; posArr[idx * 6 + 1] = pa.y; posArr[idx * 6 + 2] = pa.z;
+      posArr[idx * 6 + 3] = pb.x; posArr[idx * 6 + 4] = pb.y; posArr[idx * 6 + 5] = pb.z;
+    });
+    this.lineSegs.geometry.attributes.position.needsUpdate = true;
+  }
+
+  /* Kembalikan posisi dunia dari sendi tertentu */
+  getJointPos(idx) {
+    return this.joints[idx].position.clone();
+  }
+}
+
+/* Inisialisasi visual untuk maksimal 2 tangan */
+const handVisuals = [
+  new HandVisual(0x38bdf8), // Tangan 1 – biru
+  new HandVisual(0x818cf8), // Tangan 2 – ungu
+];
+
+/* ─────────────────────────────────────────────────
+   MEDIAPIPE TANGAN
+───────────────────────────────────────────────── */
+const videoEl     = document.getElementById('input-video');
+const guideCanvas = document.getElementById('guide-canvas');
+const guideCtx    = guideCanvas.getContext('2d');
+
+let handsDetected    = 0;
+let currentLandmarks = [];
+let pinchIndicator   = document.getElementById('pinch-indicator');
+
+/* Sesuaikan ukuran canvas panduan ketika metadata video tersedia */
+videoEl.addEventListener('loadedmetadata', () => {
+  guideCanvas.width  = videoEl.videoWidth;
+  guideCanvas.height = videoEl.videoHeight;
+});
+
+/* Perbarui indikator status tangan di HUD */
+function setHandStatus(active, count) {
+  const dot  = document.getElementById('status-dot');
+  const txt  = document.getElementById('status-text');
+  const b0   = document.getElementById('hand-label-0');
+  const b1   = document.getElementById('hand-label-1');
+
+  if (active) {
+    dot.classList.add('active');
+    txt.textContent  = `Tangan Aktif`;
+    b0.style.display = count >= 1 ? 'inline' : 'none';
+    b1.style.display = count >= 2 ? 'inline' : 'none';
+  } else {
+    dot.classList.remove('active');
+    txt.textContent  = 'Mencari Tangan';
+    b0.style.display = 'none';
+    b1.style.display = 'none';
+  }
+}
+
+/* Gambar kerangka tangan pada canvas panduan (tampilan cermin) */
+function drawGuide(multiLandmarks) {
+  guideCtx.clearRect(0, 0, guideCanvas.width, guideCanvas.height);
+  if (!multiLandmarks || !multiLandmarks.length) return;
+
+  const W = guideCanvas.width;
+  const H = guideCanvas.height;
+
+  multiLandmarks.forEach((landmarks, hi) => {
+    const baseColor = hi === 0 ? '#38bdf8' : '#818cf8';
+
+    /* Hitung jarak jepit untuk feedback visual */
+    const tx = (1 - landmarks[4].x) * W;
+    const ty = landmarks[4].y * H;
+    const ix = (1 - landmarks[8].x) * W;
+    const iy = landmarks[8].y * H;
+    const dPx = Math.hypot(tx - ix, ty - iy);
+    const isPinching = dPx < 40; // Pixel threshold untuk tampilan
+
+    /* Gambar garis koneksi antar sendi */
+    guideCtx.strokeStyle = isPinching
+      ? (hi === 0 ? 'rgba(56,189,248,.9)' : 'rgba(129,140,248,.9)')
+      : (hi === 0 ? 'rgba(56,189,248,.5)' : 'rgba(129,140,248,.5)');
+    guideCtx.lineWidth = isPinching ? 2 : 1.5;
+
+    HAND_CONNECTIONS.forEach(([a, b]) => {
+      guideCtx.beginPath();
+      /* Cerminkan koordinat X untuk tampilan selfie */
+      guideCtx.moveTo((1 - landmarks[a].x) * W, landmarks[a].y * H);
+      guideCtx.lineTo((1 - landmarks[b].x) * W, landmarks[b].y * H);
+      guideCtx.stroke();
+    });
+
+    /* Gambar titik sendi */
+    landmarks.forEach((lm, i) => {
+      const isTip = i === 4 || i === 8;
+      guideCtx.beginPath();
+      guideCtx.arc((1 - lm.x) * W, lm.y * H, isTip ? 5 : 2.5, 0, Math.PI * 2);
+      guideCtx.fillStyle = isTip
+        ? (isPinching ? '#facc15' : '#ffffff')
+        : baseColor;
+      guideCtx.fill();
+    });
+
+    /* Garis penghubung antar ujung jari (ibu jari–telunjuk) saat mendekati jepit */
+    if (dPx < 60) {
+      guideCtx.beginPath();
+      guideCtx.moveTo(tx, ty);
+      guideCtx.lineTo(ix, iy);
+      const alpha = Math.max(0, 1 - dPx / 60);
+      guideCtx.strokeStyle = `rgba(250,204,21,${alpha.toFixed(2)})`;
+      guideCtx.lineWidth   = 1.5;
+      guideCtx.setLineDash([3, 3]);
+      guideCtx.stroke();
+      guideCtx.setLineDash([]);
+    }
+
+    /* Label KIRI / KANAN di video feed */
+    const labelX = (1 - landmarks[0].x) * W;
+    const labelY = landmarks[0].y * H + 14;
+    guideCtx.font      = 'bold 9px monospace';
+    guideCtx.fillStyle = baseColor;
+    guideCtx.textAlign = 'center';
+    guideCtx.fillText(hi === 0 ? 'T1' : 'T2', labelX, labelY);
+  });
+}
+
+/* ── Logika interaksi jepit untuk 2 tangan secara independen ── */
+function processHandInteraction(multiLandmarks) {
+  currentLandmarks = multiLandmarks || [];
+  handsDetected    = currentLandmarks.length;
+  setHandStatus(handsDetected > 0, handsDetected);
+
+  /* Perbarui posisi visual tangan 3D */
+  handVisuals[0].update(currentLandmarks[0] || null);
+  handVisuals[1].update(currentLandmarks[1] || null);
+
+  /* Tandai tangan mana yang masih terdeteksi frame ini */
+  const handActive = [
+    currentLandmarks.length > 0,
+    currentLandmarks.length > 1,
+  ];
+
+  let pinchCount = 0; // Jumlah tangan yang sedang mencubit
+
+  /* ── Proses setiap tangan secara independen ── */
+  for (let hi = 0; hi < 2; hi++) {
+    const hv = handVisuals[hi];
+
+    /* Jika tangan tidak terdeteksi, paksa lepaskan objek miliknya */
+    if (!handActive[hi]) {
+      if (grabbedObjects[hi]) {
+        releaseObject(hi);
+      }
+      /* Sembunyikan indikator jepit tangan ini */
+      updatePinchIndicator(hi, false);
+      continue;
+    }
+
+    const thumbPos = hv.getJointPos(4);  // Landmark 4: ujung ibu jari
+    const indexPos = hv.getJointPos(8);  // Landmark 8: ujung telunjuk
+    const dist     = thumbPos.distanceTo(indexPos);
+    const isPinch  = dist < PINCH_THRESHOLD; // Deteksi gestur jepit
+
+    if (isPinch) pinchCount++;
+
+    /* ── MULAI MEMEGANG: jepit baru & belum ada objek dipegang ── */
+    if (isPinch && !grabbedObjects[hi]) {
+      /* Cari objek yang tidak sedang dipegang tangan manapun */
+      let nearest = null, nearestDist = Infinity;
+      physicsObjects.forEach(obj => {
+        if (obj.grabbed) return; // Lewati objek yang sudah dipegang tangan lain
+        const d = indexPos.distanceTo(obj.mesh.position);
+        if (d < nearestDist) { nearestDist = d; nearest = obj; }
+      });
+      if (nearest && nearestDist < 5.0) {
+        grabbedObjects[hi]       = nearest;
+        nearest.grabbed          = true;
+        nearest.grabbedBy        = hi;
+        /* Sorot objek yang dipegang dengan emissive lebih terang */
+        nearest.mesh.material.emissiveIntensity = 0.35;
+      }
+    }
+
+    /* ── LEPASKAN: jepit dilepas & ada objek yang dipegang ── */
+    if (!isPinch && grabbedObjects[hi]) {
+      releaseObject(hi);
+    }
+
+    /* ── PINDAHKAN: jepit aktif & ada objek yang dipegang ── */
+    if (isPinch && grabbedObjects[hi]) {
+      /* Gerakkan objek mengikuti posisi telunjuk (lerp halus) */
+      grabbedObjects[hi].mesh.position.lerp(indexPos, LERP_GRAB);
+      /* Geser sedikit ke depan agar tidak bentrok dengan model tangan */
+      grabbedObjects[hi].mesh.position.z -= 0.3;
+    }
+
+    /* Perbarui indikator jepit per tangan */
+    updatePinchIndicator(hi, isPinch);
+  }
+
+  /* Perbarui teks indikator jepit global */
+  pinchIndicator.textContent = pinchCount === 2
+    ? '⊕ DUA TANGAN AKTIF'
+    : pinchCount === 1
+    ? '⊕ MEMEGANG'
+    : '';
+  if (pinchCount > 0) {
+    pinchIndicator.classList.add('visible');
+  } else {
+    pinchIndicator.classList.remove('visible');
+  }
+}
+
+/* ── Lepaskan objek dari tangan tertentu ── */
+function releaseObject(hi) {
+  const obj = grabbedObjects[hi];
+  if (!obj) return;
+  obj.grabbed   = false;
+  obj.grabbedBy = -1;
+  obj.vel.set(0, -0.05, 0);
+  obj.mesh.material.emissiveIntensity = 0.04; // Kembalikan emissive normal
+  saveState();
+  grabbedObjects[hi] = null;
+
+  /* Perbarui label status per tangan */
+  updateHandLabel(hi, false);
+}
+
+/* ── Perbarui indikator jepit di layar per tangan ── */
+function updatePinchIndicator(hi, active) {
+  const el = document.getElementById(`pinch-hand-${hi}`);
+  if (!el) return;
+  el.style.opacity = active ? '1' : '0';
+
+  /* Warna berbeda per tangan */
+  const colors = ['#38bdf8', '#818cf8'];
+  el.style.color      = colors[hi];
+  el.style.textShadow = `0 0 20px ${colors[hi]}`;
+  el.textContent      = hi === 0
+    ? (active ? '✦ KIRI' : '')
+    : (active ? '✦ KANAN' : '');
+}
+
+/* ── Perbarui label status tangan di HUD ── */
+function updateHandLabel(hi, grabbing) {
+  // Digunakan untuk update teks status tangan jika diperlukan di masa mendatang
+}
+
+/* Inisialisasi dan konfigurasi MediaPipe Hands */
+function initMediaPipe() {
+  const hands = new Hands({
+    locateFile: (file) =>
+      `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`,
+  });
+
+  hands.setOptions({
+    maxNumHands:            2,    // Deteksi maksimal 2 tangan
+    modelComplexity:        1,
+    minDetectionConfidence: 0.7,  // Kepercayaan deteksi minimum
+    minTrackingConfidence:  0.6,  // Kepercayaan pelacakan minimum
+  });
+
+  hands.onResults((results) => {
+    drawGuide(results.multiHandLandmarks);
+    processHandInteraction(results.multiHandLandmarks);
+  });
+
+  const camera = new Camera(videoEl, {
+    onFrame: async () => { await hands.send({ image: videoEl }); },
+    width:   320,
+    height:  240,
+  });
+  camera.start().catch(err => {
+    console.warn('Gagal memulai kamera:', err);
+    setHandStatus(false, 0);
+  });
+}
+
+/* ─────────────────────────────────────────────────
+   SISTEM PENYIMPANAN – SIMPAN & MUAT
+───────────────────────────────────────────────── */
+let saveDebounce = null;
+
+/* Simpan semua objek ke LocalStorage dengan debounce */
+function saveState() {
+  clearTimeout(saveDebounce);
+  saveDebounce = setTimeout(() => {
+    const data = physicsObjects.map(o => ({
+      type: o.type,
+      x:    parseFloat(o.mesh.position.x.toFixed(3)),
+      y:    parseFloat(o.mesh.position.y.toFixed(3)),
+      z:    parseFloat(o.mesh.position.z.toFixed(3)),
+    }));
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+      showToast(); // Tampilkan notifikasi berhasil disimpan
+    } catch (e) {
+      console.warn('Gagal menyimpan ke penyimpanan lokal:', e);
+    }
+  }, 800);
+}
+
+/* Muat ulang dan rekonstruksi scene dari LocalStorage */
+function loadState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return;
+    const data = JSON.parse(raw);
+    if (!Array.isArray(data)) return;
+    data.forEach(item => {
+      spawnObject(item.type || 'box', item.x || 0, item.y || 6, item.z || 0);
+    });
+    console.log(`[SANDBOX] Berhasil memuat ${data.length} objek dari penyimpanan lokal.`);
+  } catch (e) {
+    console.warn('Gagal memuat dari penyimpanan lokal:', e);
+  }
+}
+
+/* Hapus semua objek dan bersihkan data penyimpanan */
+function clearAll() {
+  physicsObjects.forEach(o => scene.remove(o.mesh));
+  physicsObjects    = [];
+  grabbedObjects[0] = null;
+  grabbedObjects[1] = null;
+  try { localStorage.removeItem(STORAGE_KEY); } catch(e){}
+  updateObjCount();
+  showToast('✕ Scene Dihapus');
+}
+
+/* ─────────────────────────────────────────────────
+   NOTIFIKASI TOAST
+───────────────────────────────────────────────── */
+let toastTimer = null;
+const toastEl  = document.getElementById('toast');
+
+function showToast(msg = '✓ Kemajuan Tersimpan') {
+  if (toastTimer) { clearTimeout(toastTimer); toastEl.style.animation = 'none'; }
+  toastEl.textContent = msg;
+  toastEl.style.display = 'block';
+  toastEl.style.animation = '';
+  toastEl.classList.remove('toast-hide');
+  toastEl.classList.add('toast-show');
+  toastTimer = setTimeout(() => {
+    toastEl.classList.remove('toast-show');
+    toastEl.classList.add('toast-hide');
+    setTimeout(() => { toastEl.style.display = 'none'; }, 500);
+    toastTimer = null;
+  }, 2200);
+}
+
+/* ─────────────────────────────────────────────────
+   FUNGSI PEMBANTU UI
+───────────────────────────────────────────────── */
+function updateObjCount() {
+  document.getElementById('obj-count').textContent =
+    `Objek: ${physicsObjects.length}`;
+}
+
+/* Jadwalkan penyimpanan otomatis setelah objek mendarat */
+let landingSaveTimer = null;
+function scheduleLandingSave() {
+  if (landingSaveTimer) return;
+  landingSaveTimer = setTimeout(() => {
+    const anyMoving = physicsObjects.some(o => !o.onGround && !o.grabbed);
+    if (!anyMoving) { saveState(); landingSaveTimer = null; }
+    else { landingSaveTimer = null; scheduleLandingSave(); }
+  }, 1500);
+}
+
+/* ─────────────────────────────────────────────────
+   ORBIT KAMERA (seret mouse / sentuh layar)
+───────────────────────────────────────────────── */
+let isDragging = false, lastMX = 0, lastMY = 0;
+let camTheta  = Math.atan2(22, 0), camPhi = Math.atan2(14, Math.sqrt(22*22));
+let camRadius = Math.sqrt(14*14 + 22*22);
+
+canvas.addEventListener('mousedown', e => { isDragging = true; lastMX = e.clientX; lastMY = e.clientY; });
+canvas.addEventListener('mouseup',   () => isDragging = false);
+canvas.addEventListener('mousemove', e => {
+  if (!isDragging) return;
+  const dx = (e.clientX - lastMX) * 0.005;
+  const dy = (e.clientY - lastMY) * 0.005;
+  lastMX = e.clientX; lastMY = e.clientY;
+  camTheta -= dx;
+  camPhi    = Math.max(0.2, Math.min(1.4, camPhi - dy));
+  camera.position.set(
+    camRadius * Math.sin(camTheta) * Math.cos(camPhi),
+    camRadius * Math.sin(camPhi),
+    camRadius * Math.cos(camTheta) * Math.cos(camPhi),
+  );
+  camera.lookAt(0, 2, 0);
+});
+/* Zoom menggunakan scroll roda mouse */
+canvas.addEventListener('wheel', e => {
+  camRadius = Math.max(8, Math.min(50, camRadius + e.deltaY * 0.02));
+  camera.position.set(
+    camRadius * Math.sin(camTheta) * Math.cos(camPhi),
+    camRadius * Math.sin(camPhi),
+    camRadius * Math.cos(camTheta) * Math.cos(camPhi),
+  );
+  camera.lookAt(0, 2, 0);
+});
+
+/* Orbit sentuh untuk perangkat mobile */
+let touchStart = null;
+canvas.addEventListener('touchstart', e => { touchStart = { x: e.touches[0].clientX, y: e.touches[0].clientY }; });
+canvas.addEventListener('touchmove', e => {
+  if (!touchStart) return;
+  const dx = (e.touches[0].clientX - touchStart.x) * 0.005;
+  const dy = (e.touches[0].clientY - touchStart.y) * 0.005;
+  touchStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+  camTheta -= dx;
+  camPhi    = Math.max(0.2, Math.min(1.4, camPhi - dy));
+  camera.position.set(
+    camRadius * Math.sin(camTheta) * Math.cos(camPhi),
+    camRadius * Math.sin(camPhi),
+    camRadius * Math.cos(camTheta) * Math.cos(camPhi),
+  );
+  camera.lookAt(0, 2, 0);
+});
+
+/* ─────────────────────────────────────────────────
+   LOOP RENDER UTAMA
+───────────────────────────────────────────────── */
+const clock = new THREE.Clock();
+let   frame  = 0;
+
+function animate() {
+  requestAnimationFrame(animate);
+  const delta = clock.getDelta();
+
+  /* Jalankan simulasi fisika per frame */
+  updatePhysics();
+
+  /* Efek kilauan grid lantai yang halus */
+  frame++;
+  grid.position.y = 0.01 + Math.sin(frame * 0.02) * 0.002;
+
+  /* Render scene ke kanvas */
+  renderer.render(scene, camera);
+
+  /* Jadwalkan simpan berkala saat objek sudah diam */
+  if (frame % 180 === 0) scheduleLandingSave();
+}
+
+/* ─────────────────────────────────────────────────
+   URUTAN BOOT APLIKASI
+───────────────────────────────────────────────── */
+window.onload = () => {
+  /* Hilangkan layar muat setelah animasi selesai */
+  setTimeout(() => {
+    const loader = document.getElementById('loader');
+    loader.style.animation = 'fadeOut 0.6s ease forwards';
+    setTimeout(() => loader.remove(), 700);
+  }, 3000);
+
+  /* Mulai loop render */
+  animate();
+
+  /* Pulihkan scene yang sebelumnya tersimpan */
+  loadState();
+  if (physicsObjects.length === 0) {
+    /* Tambahkan objek sambutan default */
+    spawnObject('box',      -2.5, 10, 0);
+    spawnObject('cylinder',  0,   12, 0);
+    spawnObject('beam',      2,    9, 0);
+  }
+
+  /* Aktifkan MediaPipe untuk pelacakan tangan via webcam */
+  initMediaPipe();
+};
+</script>
+</body>
+</html>
